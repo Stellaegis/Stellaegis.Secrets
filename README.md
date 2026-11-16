@@ -20,9 +20,9 @@ The library is split so that you only take the dependencies of the stores you us
 | `Stellaegis.Secrets.AspNetCore` | The routes of the module, which expose a provider over HTTP | `Stellaegis.Primitives.AspNetCore` |
 | `Stellaegis.Secrets.Client` | A provider that calls those routes from another process | `Microsoft.Extensions.Http` |
 
-The five packages share one version, and follow the major version of
-[Stellaegis.Primitives](https://github.com/Stellaegis/Stellaegis.Primitives): 5.0.2 runs on
-Primitives 5.6.0.
+The five packages share one version. They started at the major version of
+[Stellaegis.Primitives](https://github.com/Stellaegis/Stellaegis.Primitives), 5; 5.0.3 runs on
+Primitives 6.0.0.
 
 ## Identifying a secret: `SecretPath`
 
