@@ -15,7 +15,7 @@ The library is split so that you only take the dependencies of the stores you us
 | Package | Contents | Depends on |
 | --- | --- | --- |
 | `Stellaegis.Secrets` | The interfaces, `SecretPath`, the module `SecretsModule`, and two providers for development: in memory and from configuration | `Stellaegis.Primitives`, `Stellaegis.Primitives.Hosting` |
-| `Stellaegis.Secrets.PostgreSQL` | A self-hosted vault: secrets encrypted by pgcrypto in a PostgreSQL table | `Stellaegis.Primitives.Data`, Npgsql, Dapper |
+| `Stellaegis.Secrets.PostgreSQL` | A self-hosted vault: secrets encrypted by pgcrypto in a PostgreSQL table | `Stellaegis.Primitives.Data`, Npgsql |
 | `Stellaegis.Secrets.Scaleway` | A read-only provider for Scaleway Secret Manager | `Microsoft.Extensions.Http` |
 | `Stellaegis.Secrets.AspNetCore` | The routes of the module, which expose a provider over HTTP | `Stellaegis.Primitives.AspNetCore` |
 | `Stellaegis.Secrets.Client` | A provider that calls those routes from another process | `Microsoft.Extensions.Http` |

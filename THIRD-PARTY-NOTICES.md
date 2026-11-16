@@ -10,7 +10,6 @@ alongside them, each under its own license.
 | Stellaegis.Primitives, Stellaegis.Primitives.Hosting | `Stellaegis.Secrets` | MIT | <https://github.com/Stellaegis/Stellaegis.Primitives> |
 | Stellaegis.Primitives.Data | `Stellaegis.Secrets.PostgreSQL` | MIT | <https://github.com/Stellaegis/Stellaegis.Primitives> |
 | Stellaegis.Primitives.AspNetCore | `Stellaegis.Secrets.AspNetCore` | MIT | <https://github.com/Stellaegis/Stellaegis.Primitives> |
-| Dapper | `Stellaegis.Secrets.PostgreSQL` | Apache-2.0 | <https://github.com/DapperLib/Dapper> |
 | Npgsql | `Stellaegis.Secrets.PostgreSQL` | PostgreSQL | <https://github.com/npgsql/npgsql> |
 | Microsoft.Extensions.\*, ASP.NET Core | all packages | MIT | <https://github.com/dotnet> |
 

@@ -1,7 +1,8 @@
-using Dapper;
+using System.Data;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using NpgsqlTypes;
 using Stellaegis.Primitives;
 
 namespace Stellaegis.Secrets.PostgreSQL;
@@ -46,20 +47,21 @@ public sealed class DatabaseSecretsProvider : IMutableSecretsProvider, ISecretsP
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        var result = await connection.QuerySingleOrDefaultAsync<string>(
-            new CommandDefinition(
-                $"""
-                SELECT CASE key_slot
-                    WHEN 1 THEN pgp_sym_decrypt(secret_json, @pass1)
-                    WHEN 2 THEN pgp_sym_decrypt(secret_json, @pass2)
-                END::text
-                FROM {Table}
-                WHERE path = @path
-                """,
-                new { path = NameFormat.Join(path), pass1 = _opts.GetPassphrase(1), pass2 = _opts.GetPassphrase(2) },
-                cancellationToken: cancellationToken));
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT CASE key_slot
+                WHEN 1 THEN pgp_sym_decrypt(secret_json, @pass1)
+                WHEN 2 THEN pgp_sym_decrypt(secret_json, @pass2)
+            END::text
+            FROM {Table}
+            WHERE path = @path
+            """,
+            connection);
+        command.Parameters.Add("path", NpgsqlDbType.Text).Value = NameFormat.Join(path);
+        AddPassphrases(command);
 
-        if (result is null)
+        // One row at most, the path being the key of the table: no row reads as null.
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string result)
         {
             _logger.LogError("Secret not found in database for path '{Path}'", path);
             throw new SecretNotFoundException(path);
@@ -90,20 +92,24 @@ public sealed class DatabaseSecretsProvider : IMutableSecretsProvider, ISecretsP
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        var rows = await connection.QueryAsync<(string path, string secret)>(
-            new CommandDefinition(
-                $"""
-                SELECT path, CASE key_slot
-                    WHEN 1 THEN pgp_sym_decrypt(secret_json, @pass1)
-                    WHEN 2 THEN pgp_sym_decrypt(secret_json, @pass2)
-                END::text AS secret
-                FROM {Table}
-                WHERE path = ANY(@paths)
-                """,
-                new { paths = requested.Keys.ToArray(), pass1 = _opts.GetPassphrase(1), pass2 = _opts.GetPassphrase(2) },
-                cancellationToken: cancellationToken));
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT path, CASE key_slot
+                WHEN 1 THEN pgp_sym_decrypt(secret_json, @pass1)
+                WHEN 2 THEN pgp_sym_decrypt(secret_json, @pass2)
+            END::text AS secret
+            FROM {Table}
+            WHERE path = ANY(@paths)
+            """,
+            connection);
+        command.Parameters.Add("paths", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = requested.Keys.ToArray();
+        AddPassphrases(command);
 
-        return rows.ToDictionary(r => requested[r.path], r => r.secret);
+        var secrets = new Dictionary<SecretPath, string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            secrets.Add(requested[reader.GetString("path")], reader.GetString("secret"));
+        return secrets;
     }
 
     /// <inheritdoc />
@@ -118,7 +124,7 @@ public sealed class DatabaseSecretsProvider : IMutableSecretsProvider, ISecretsP
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
 
-        await connection.ExecuteAsync(new CommandDefinition(
+        await using var command = new NpgsqlCommand(
             $"""
             INSERT INTO {Table} (path, secret_json, key_slot, created_at, updated_at)
             VALUES (@path, pgp_sym_encrypt(@value, @passphrase), @slot, now(), now())
@@ -127,8 +133,12 @@ public sealed class DatabaseSecretsProvider : IMutableSecretsProvider, ISecretsP
                   key_slot    = @slot,
                   updated_at  = now()
             """,
-            new { path = NameFormat.Join(path), value, passphrase, slot },
-            cancellationToken: ct));
+            connection);
+        command.Parameters.Add("path", NpgsqlDbType.Text).Value = NameFormat.Join(path);
+        command.Parameters.Add("value", NpgsqlDbType.Text).Value = value;
+        command.Parameters.Add("passphrase", NpgsqlDbType.Text).Value = passphrase;
+        command.Parameters.Add("slot", NpgsqlDbType.Smallint).Value = (short)slot;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
         _logger.LogDebug("Set secret in database for path '{Path}' (slot {Slot})", path, slot);
     }
@@ -141,10 +151,9 @@ public sealed class DatabaseSecretsProvider : IMutableSecretsProvider, ISecretsP
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
 
-        await connection.ExecuteAsync(new CommandDefinition(
-            $"DELETE FROM {Table} WHERE path = @path",
-            new { path = NameFormat.Join(path) },
-            cancellationToken: ct));
+        await using var command = new NpgsqlCommand($"DELETE FROM {Table} WHERE path = @path", connection);
+        command.Parameters.Add("path", NpgsqlDbType.Text).Value = NameFormat.Join(path);
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
         _logger.LogDebug("Deleted secret from database for path '{Path}'", path);
     }
@@ -162,12 +171,18 @@ public sealed class DatabaseSecretsProvider : IMutableSecretsProvider, ISecretsP
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         // The prefix holds no LIKE wildcard: a compartment is made of lowercase letters, digits and hyphens.
-        var purged = await connection.ExecuteAsync(new CommandDefinition(
-            $"DELETE FROM {Table} WHERE path LIKE @pattern",
-            new { pattern = prefix + "%" },
-            cancellationToken: cancellationToken));
+        await using var command = new NpgsqlCommand($"DELETE FROM {Table} WHERE path LIKE @pattern", connection);
+        command.Parameters.Add("pattern", NpgsqlDbType.Text).Value = prefix + "%";
+        var purged = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         _logger.LogInformation("Purged {SecretCount} secrets of compartment {Compartment}, by {Actor}.", purged, compartment, actor);
         return purged;
+    }
+
+    // Both passphrases travel with every read: each row names the slot that decrypts it.
+    private void AddPassphrases(NpgsqlCommand command)
+    {
+        command.Parameters.Add("pass1", NpgsqlDbType.Text).Value = _opts.GetPassphrase(1);
+        command.Parameters.Add("pass2", NpgsqlDbType.Text).Value = _opts.GetPassphrase(2);
     }
 }
