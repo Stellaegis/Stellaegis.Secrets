@@ -105,20 +105,25 @@ public abstract class EncryptedSecretsProvider : IMutableSecretsProvider, ISecre
     }
 
     /// <inheritdoc />
-    public async Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, CancellationToken cancellationToken = default)
+    public async Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, int? limit = null, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(actor);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit ?? 1, 1, nameof(limit));
+        var most = limit ?? int.MaxValue;
         var slot = _cipher.ActiveSlot;
         _logger.LogInformation("Encrypting the secrets again under the key of slot {Slot}, by {Actor}.", slot, actor);
 
         var reencrypted = 0;
         var after = string.Empty;
-        while (true)
+        while (reencrypted < most)
         {
             // By name, past the last one read: a secret that cannot be read does not hold back those that follow.
             var rows = await ReadOutdatedAsync(slot, after, BatchSize, cancellationToken).ConfigureAwait(false);
             foreach (var row in rows)
             {
+                if (reencrypted == most)
+                    break;
+
                 string secret;
                 try
                 {

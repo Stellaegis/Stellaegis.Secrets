@@ -33,10 +33,10 @@ internal sealed class InMemoryMutableSecretsProvider : IMutableSecretsProvider, 
         return Task.CompletedTask;
     }
 
-    public Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, CancellationToken cancellationToken = default)
+    public Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, int? limit = null, CancellationToken cancellationToken = default)
     {
         LastReencryptedBy = actor;
-        return Task.FromResult(new SecretsReencryptionResult(_secrets.Count, 3));
+        return Task.FromResult(new SecretsReencryptionResult(limit ?? _secrets.Count, 3));
     }
 
     public Task<int> PurgeCompartmentAsync(Compartment compartment, Actor actor, CancellationToken cancellationToken = default)

@@ -23,14 +23,19 @@ public interface ISecretsReencryption
     /// interrupted call keeps what it did, and the next one does the rest.
     /// </para>
     /// <para>
+    /// With a <paramref name="limit"/>, a background job works through a large vault at its own pace, call after call:
+    /// it is done when <see cref="SecretsReencryptionResult.Reencrypted"/> is less than the limit.
+    /// </para>
+    /// <para>
     /// A secret that cannot be read, its key lost, is logged by name, left as it is and counted in
     /// <see cref="SecretsReencryptionResult.Remaining"/>. No event is published: the call logs
     /// <paramref name="actor"/> when it starts and when it ends.
     /// </para>
     /// </remarks>
     /// <param name="actor">Who asks for it — the administrator, or a task named after itself, such as <c>job:reencrypt</c>.</param>
+    /// <param name="limit">The most secrets this call encrypts again, at least 1; all of them when <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels the call; what is encrypted again stays so.</param>
-    Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, CancellationToken cancellationToken = default);
+    Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, int? limit = null, CancellationToken cancellationToken = default);
 }
 
 /// <summary>What a call to <see cref="ISecretsReencryption.ReencryptAsync"/> did, and what is left.</summary>

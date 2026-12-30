@@ -288,8 +288,15 @@ beside the reads and the writes of every host: a secret written meanwhile is nev
 is completed by the next one. A secret whose key is lost is logged by name and left as it is; it stays in `Remaining`
 until you write it again or delete it.
 
+There are two slots: a change of key is finished, `Remaining` at zero, before the next one begins. Putting a new key in a
+slot some secrets still use loses them.
+
+A call without a limit does the whole vault: about half a millisecond a secret was measured, on either engine. For a
+large vault, a background job passes a limit, `ReencryptAsync(actor, limit: 1000)`, and calls again until
+`Reencrypted` is less than it.
+
 The registration of the provider registers `ISecretsReencryption`, which only the code in charge of administration
-takes, as it does the purge. Over HTTP, it is the route `POST secrets/reencrypt` of `MapSecretsAdminEndpoints`, and the
+takes, as it does the purge. Over HTTP, it is the route `POST secrets/reencrypt`, with an optional `?limit=`, of `MapSecretsAdminEndpoints`, and the
 client implements it.
 
 ### Secrets encrypted by pgcrypto

@@ -217,8 +217,8 @@ public abstract class DatabaseSecretsProviderTests(IVaultFixture database)
         var written = await ScalarAsync("select max(updated_at) from vault.secrets");
 
         var rotated = Provider(2, (1, Key1), (2, Key2));
-        Assert.Equal(new SecretsReencryptionResult(450, 0), await rotated.ReencryptAsync(Actor.Job("reencrypt"), Ct));
-        Assert.Equal(new SecretsReencryptionResult(0, 0), await rotated.ReencryptAsync(Actor.Job("reencrypt"), Ct));
+        Assert.Equal(new SecretsReencryptionResult(450, 0), await rotated.ReencryptAsync(Actor.Job("reencrypt"), cancellationToken: Ct));
+        Assert.Equal(new SecretsReencryptionResult(0, 0), await rotated.ReencryptAsync(Actor.Job("reencrypt"), cancellationToken: Ct));
 
         var read = await Provider(2, (2, Key2)).GetSecretsAsync(paths, Ct);
         Assert.Equal(paths.ToDictionary(p => p, p => $"value of {p}"), read);
@@ -235,11 +235,28 @@ public abstract class DatabaseSecretsProviderTests(IVaultFixture database)
         await Provider(1, (1, "a-key-nobody-has")).SetSecretAsync(lost, "lost", Ct);
         await Provider(1, (1, Key1)).SetSecretAsync(found, "found", Ct);
 
-        Assert.Equal(new SecretsReencryptionResult(1, 1), await rotated.ReencryptAsync(Actor.Job("reencrypt"), Ct));
+        Assert.Equal(new SecretsReencryptionResult(1, 1), await rotated.ReencryptAsync(Actor.Job("reencrypt"), cancellationToken: Ct));
 
         Assert.Equal("found", await Provider(2, (2, Key2)).GetSecretAsync(found, Ct));
         Assert.Equal("lost", await Provider(1, (1, "a-key-nobody-has")).GetSecretAsync(lost, Ct));
         await rotated.DeleteSecretAsync(lost, Ct);
+    }
+
+    [Fact]
+    public async Task Bounded_calls_work_through_the_vault_past_a_secret_that_cannot_be_read()
+    {
+        var rotated = Provider(2, (1, Key1), (2, Key2));
+        await ScalarAsync("delete from vault.secrets");
+        await Provider(1, (1, "a-key-nobody-has")).SetSecretAsync(SecretPath.ForAssembly<BillingModule>("a-lost"), "lost", Ct);
+        for (var i = 0; i < 5; i++)
+            await Provider(1, (1, Key1)).SetSecretAsync(SecretPath.ForAssembly<BillingModule>($"b-{i}"), "value", Ct);
+
+        Assert.Equal(new SecretsReencryptionResult(2, 4), await rotated.ReencryptAsync(Actor.Job("reencrypt"), 2, Ct));
+        Assert.Equal(new SecretsReencryptionResult(2, 2), await rotated.ReencryptAsync(Actor.Job("reencrypt"), 2, Ct));
+        Assert.Equal(new SecretsReencryptionResult(1, 1), await rotated.ReencryptAsync(Actor.Job("reencrypt"), 2, Ct));
+        Assert.Equal(new SecretsReencryptionResult(0, 1), await rotated.ReencryptAsync(Actor.Job("reencrypt"), 2, Ct));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rotated.ReencryptAsync(Actor.Job("reencrypt"), 0, Ct));
+        await ScalarAsync("delete from vault.secrets");
     }
 
     /// <summary>What <see cref="EncryptedSecretsProvider.ReencryptAsync"/> asks of an engine, called on its own: the race cannot be staged from outside.</summary>
@@ -284,7 +301,7 @@ public sealed class PostgreSqlSecretsProviderTests(PostgreSqlFixture database) :
         await provider.SetSecretAsync(path, "value", Ct);
 
         Assert.Equal("value", await provider.GetSecretAsync(path, Ct));
-        Assert.Equal(new SecretsReencryptionResult(0, 0), await provider.ReencryptAsync(Actor.Job("reencrypt"), Ct));
+        Assert.Equal(new SecretsReencryptionResult(0, 0), await provider.ReencryptAsync(Actor.Job("reencrypt"), cancellationToken: Ct));
     }
 
     [Fact]
@@ -301,7 +318,7 @@ public sealed class PostgreSqlSecretsProviderTests(PostgreSqlFixture database) :
         var expected = new Dictionary<SecretPath, string> { [first] = "été 1", [second] = "été 2", [recent] = "été 3" };
 
         Assert.Equal(expected, await provider.GetSecretsAsync([first, second, recent], Ct));
-        Assert.Equal(new SecretsReencryptionResult(2, 0), await provider.ReencryptAsync(Actor.Job("reencrypt"), Ct));
+        Assert.Equal(new SecretsReencryptionResult(2, 0), await provider.ReencryptAsync(Actor.Job("reencrypt"), cancellationToken: Ct));
 
         await ScalarAsync("drop extension pgcrypto", asApplication: false);
         Assert.Equal(expected, await Provider(1, (1, Key1)).GetSecretsAsync([first, second, recent], Ct));

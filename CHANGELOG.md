@@ -16,7 +16,7 @@ Server as well, and neither a key nor a secret in clear reaches the server.
   of the PostgreSQL adapter under the same names, and its own `SecretsDatabase.Value` to install.
 - **`ISecretsReencryption`**, the last step of a change of key: `ReencryptAsync` encrypts again every secret that is not
   under the active slot, and answers how many it did and how many remain. At zero, the former key can be removed, which
-  nothing allowed until now. Both database vaults implement it; over HTTP, it is `POST secrets/reencrypt` of
+  nothing allowed until now. A limit bounds what one call does, for a background job to work through a large vault. Both database vaults implement it; over HTTP, it is `POST secrets/reencrypt` of
   `MapSecretsAdminEndpoints`, the operation `secrets.reencrypt`, and the client implements it too.
 - **`EncryptedSecretsProvider`** and **`SecretCipher`** in `Stellaegis.Secrets`: what the two adapters share, for one to
   another database to be written.

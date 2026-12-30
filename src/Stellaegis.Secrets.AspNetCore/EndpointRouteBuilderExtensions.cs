@@ -120,7 +120,7 @@ public static class EndpointRouteBuilderExtensions
     /// Maps the administration routes of the secrets module, relative to <paramref name="endpoints"/>: the purge of
     /// a compartment, <c>DELETE secrets/compartments/{compartment}</c>, which answers the number of secrets deleted,
     /// and the last step of a change of key, <c>POST secrets/reencrypt</c>, which answers how many secrets were
-    /// encrypted again and how many remain. The actor recorded is the one the host authenticated, read from the
+    /// encrypted again and how many remain; <c>?limit=</c> bounds what one call does. The actor recorded is the one the host authenticated, read from the
     /// request context. A host that does not map them has neither over HTTP.
     /// </summary>
     /// <param name="endpoints">The builder to map the routes on — the application, or a route group.</param>
@@ -141,11 +141,13 @@ public static class EndpointRouteBuilderExtensions
             .ProducesProblem(StatusCodes.Status501NotImplemented);
 
         group.MapPost("/reencrypt", async (
-                IRequestContext context, [FromServices] ISecretsReencryption? reencryption, CancellationToken ct) =>
+                int? limit, IRequestContext context, [FromServices] ISecretsReencryption? reencryption, CancellationToken ct) =>
             {
+                if (limit < 1)
+                    return Result.Failure(Error.Validation("Reencryption.InvalidLimit", "The limit is at least 1.")).ToHttpResult();
                 if (reencryption is null)
                     return Results.Problem("This vault does not encrypt its secrets under keys of its own.", statusCode: StatusCodes.Status501NotImplemented);
-                return Results.Ok(await reencryption.ReencryptAsync(context.Actor, ct));
+                return Results.Ok(await reencryption.ReencryptAsync(context.Actor, limit, ct));
             })
             .WithMetadata(SecretOperations.Reencrypt).LoadsNoResource()
             .Produces<SecretsReencryptionResult>(StatusCodes.Status200OK)

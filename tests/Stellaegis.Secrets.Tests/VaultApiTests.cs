@@ -109,7 +109,11 @@ public sealed class VaultApiTests
         await using var _ = app;
         await store.SetSecretAsync(SecretPath.For<BillingModule>(Space.Shared, "a"), "v", Ct);
 
-        Assert.Equal(new SecretsReencryptionResult(1, 3), await client.Reencryption.ReencryptAsync(Actor.Job("reencrypt"), Ct));
+        Assert.Equal(new SecretsReencryptionResult(1, 3), await client.Reencryption.ReencryptAsync(Actor.Job("reencrypt"), cancellationToken: Ct));
+        Assert.Equal(new SecretsReencryptionResult(500, 3), await client.Reencryption.ReencryptAsync(Actor.Job("reencrypt"), 500, Ct));
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/secrets/reencrypt?limit=0") { Headers = { { HeaderAuthentication.Header, "jane" } } };
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.GetTestClient().SendAsync(request, Ct)).StatusCode);
 
         Assert.Equal(Actor.Parse("jane"), store.LastReencryptedBy);
     }

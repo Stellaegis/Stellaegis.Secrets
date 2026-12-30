@@ -78,14 +78,15 @@ internal sealed class HttpSecretsProvider(HttpClient http) : IMutableSecretsProv
 
     /// <inheritdoc />
     /// <remarks>
-    /// The host records the actor it authenticated, as for the purge. A large vault may take longer than the timeout of
-    /// the client: what was done stays done, and calling again does the rest.
+    /// The host records the actor it authenticated, as for the purge. Without a <paramref name="limit"/>, a large vault
+    /// may take longer than the timeout of the client: what was done stays done, and calling again does the rest.
     /// </remarks>
-    public async Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, CancellationToken cancellationToken = default)
+    public async Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, int? limit = null, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(actor);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit ?? 1, 1, nameof(limit));
 
-        using var response = await http.PostAsync("secrets/reencrypt", content: null, cancellationToken);
+        using var response = await http.PostAsync(limit is null ? "secrets/reencrypt" : $"secrets/reencrypt?limit={limit}", content: null, cancellationToken);
         await ThrowOnErrorAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<SecretsReencryptionResult>(cancellationToken: cancellationToken)
                ?? throw new HttpRequestException("The vault answered nothing to the encryption of its secrets.");
