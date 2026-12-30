@@ -15,8 +15,8 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registers <see cref="DatabaseSecretsProvider"/> as <see cref="ISecretsProvider"/>,
-    /// <see cref="IMutableSecretsProvider"/> and <see cref="ISecretsPurge"/> (same singleton instance — it
-    /// implements all three), with its options bound from <paramref name="sectionName"/> and validated at host
+    /// <see cref="IMutableSecretsProvider"/>, <see cref="ISecretsPurge"/> and <see cref="ISecretsReencryption"/> (same
+    /// singleton instance — it implements all four), with its options bound from <paramref name="sectionName"/> and validated at host
     /// start, the secrets module declared to the application, and the vault's database declared for its
     /// verification at startup (<see cref="SecretsDatabase"/>).
     /// </summary>
@@ -36,6 +36,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISecretsProvider>(sp => sp.GetRequiredService<DatabaseSecretsProvider>());
         services.AddSingleton<IMutableSecretsProvider>(sp => sp.GetRequiredService<DatabaseSecretsProvider>());
         services.AddSingleton<ISecretsPurge>(sp => sp.GetRequiredService<DatabaseSecretsProvider>());
+        services.AddSingleton<ISecretsReencryption>(sp => sp.GetRequiredService<DatabaseSecretsProvider>());
         return services;
     }
 

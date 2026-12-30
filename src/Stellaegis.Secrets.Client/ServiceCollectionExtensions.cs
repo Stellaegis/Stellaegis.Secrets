@@ -10,8 +10,8 @@ namespace Stellaegis.Secrets.Client;
 public static class ServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="ISecretsProvider"/>, <see cref="IMutableSecretsProvider"/> and <see cref="ISecretsPurge"/>
-    /// backed by an HTTP client calling a host that maps the secrets module, its options bound from
+    /// Registers <see cref="ISecretsProvider"/>, <see cref="IMutableSecretsProvider"/>, <see cref="ISecretsPurge"/>
+    /// and <see cref="ISecretsReencryption"/> backed by an HTTP client calling a host that maps the secrets module, its options bound from
     /// <paramref name="sectionName"/> and validated at host start, and the secrets module declared to the
     /// application.
     /// </summary>
@@ -46,6 +46,7 @@ public static class ServiceCollectionExtensions
         var builder = services.AddStellaegisHttpClient<IMutableSecretsProvider, HttpSecretsProvider, VaultClientOptions>(configuration, sectionName);
         services.AddTransient<ISecretsProvider>(sp => sp.GetRequiredService<IMutableSecretsProvider>());
         services.AddTransient<ISecretsPurge>(sp => (ISecretsPurge)sp.GetRequiredService<IMutableSecretsProvider>());
+        services.AddTransient<ISecretsReencryption>(sp => (ISecretsReencryption)sp.GetRequiredService<IMutableSecretsProvider>());
         return builder;
     }
 }

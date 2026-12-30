@@ -3,8 +3,8 @@
 Stellaegis.Secrets is a small .NET library for reading and writing application secrets —
 connection strings, API keys, client secrets — through one interface, whatever vault holds them.
 Your code depends on `ISecretsProvider`. An adapter connects that interface to a concrete store:
-your configuration, a PostgreSQL table encrypted with pgcrypto, Scaleway Secret Manager, or a remote
-host reached over HTTP.
+your configuration, an encrypted table in PostgreSQL or SQL Server, Scaleway Secret Manager, or a
+remote host reached over HTTP.
 
 The library targets .NET 10 and is released under the MIT license.
 
@@ -15,13 +15,14 @@ The library is split so that you only take the dependencies of the stores you us
 | Package | Contents | Depends on |
 | --- | --- | --- |
 | `Stellaegis.Secrets` | The interfaces, `SecretPath`, the module `SecretsModule`, and two providers for development: in memory and from configuration | `Stellaegis.Primitives`, `Stellaegis.Primitives.Hosting` |
-| `Stellaegis.Secrets.PostgreSQL` | A self-hosted vault: secrets encrypted by pgcrypto in a PostgreSQL table | `Stellaegis.Primitives.Data`, Npgsql |
+| `Stellaegis.Secrets.PostgreSQL` | A self-hosted vault: secrets encrypted in a PostgreSQL table | `Stellaegis.Primitives.Data`, Npgsql |
+| `Stellaegis.Secrets.SqlServer` | The same vault in a SQL Server table | `Stellaegis.Primitives.Data`, Microsoft.Data.SqlClient |
 | `Stellaegis.Secrets.Scaleway` | A read-only provider for Scaleway Secret Manager | `Microsoft.Extensions.Http` |
 | `Stellaegis.Secrets.AspNetCore` | The routes of the module, which expose a provider over HTTP | `Stellaegis.Primitives.AspNetCore` |
 | `Stellaegis.Secrets.Client` | A provider that calls those routes from another process | `Microsoft.Extensions.Http` |
 
-The five packages share one version. They started at the major version of
-[Stellaegis.Primitives](https://github.com/Stellaegis/Stellaegis.Primitives), 5; 5.0.3 runs on
+The six packages share one version. They started at the major version of
+[Stellaegis.Primitives](https://github.com/Stellaegis/Stellaegis.Primitives), 5; 5.1.0 runs on
 Primitives 6.0.0.
 
 ## Identifying a secret: `SecretPath`
@@ -112,7 +113,7 @@ secrets from one vault to another.
 
 | Provider | Native name of `acme.billing.smtp.password` |
 | --- | --- |
-| Configuration, PostgreSQL | `acme.billing.smtp.password` |
+| Configuration, PostgreSQL, SQL Server | `acme.billing.smtp.password` |
 | Scaleway | the secret `password` in the folder `/acme/billing/smtp` |
 
 In a vault with folders, each compartment is a top-level folder.
@@ -132,15 +133,15 @@ escape these characters, and the library provides no such adapter today.
 ## The module
 
 Secrets is a module of the Stellaegis family, `SecretsModule`, named `secrets`. Every registration —
-`AddDatabaseSecretsProvider`, `AddScalewaySecretsProvider`, `AddStellaegisHttpVaultClient`, or
-`AddStellaegisSecrets()` on its own for the in-memory and configuration providers — declares it to the
+`AddDatabaseSecretsProvider`, `AddSqlServerSecretsProvider`, `AddScalewaySecretsProvider`,
+`AddStellaegisHttpVaultClient`, or `AddStellaegisSecrets()` on its own for the in-memory and configuration providers — declares it to the
 application once, and the application's startup reads the declaration against its frame:
 
 - the module serves an application **with or without compartments**: a vault of one application keeps
   its secrets under `_assembly`, a vault of a platform keeps one prefix per compartment;
 - it **accepts the shared space**, whose secrets lie under `_shared`;
-- it performs four operations, `secrets.read`, `secrets.write`, `secrets.delete` and `secrets.purge`,
-  which its routes carry and an application grants;
+- it performs five operations, `secrets.read`, `secrets.write`, `secrets.delete`, `secrets.purge` and
+  `secrets.reencrypt`, which its routes carry and an application grants;
 - it declares `owner_isolation` as a compatibility: no secret belongs to an actor, so an application
   that isolates data by owner changes nothing for the vault.
 
@@ -171,9 +172,9 @@ as the configuration source that holds them, and the provider is read-only.
 }
 ```
 
-**PostgreSQL** (`DatabaseSecretsProvider`). A self-hosted vault: each secret is encrypted by
-pgcrypto's `pgp_sym_encrypt` and stored in the table `vault.secrets`. The provider reads and writes.
-You operate the database, and you keep the passphrases outside it. See the next section.
+**PostgreSQL** and **SQL Server** (`DatabaseSecretsProvider`, one per package). A self-hosted vault: each
+secret is encrypted by the application and stored in the table `vault.secrets`. The provider reads and
+writes. You operate the database, and you keep the keys outside it. See § *The database vault*.
 
 **Scaleway** (`ScalewaySecretsProvider`). Reads from Scaleway Secret Manager, a managed vault. The
 provider is read-only: secrets are created with Scaleway's tools. Register it with
@@ -187,10 +188,10 @@ registration at startup does. The cost is one network call per read, and a host 
 
 ### Where the keys live
 
-A provider running in your application's process holds what opens the vault. For the PostgreSQL
-provider, that is the connection string to the table and the passphrases. Any code that runs with
-these settings can read every secret of every compartment, with or without this library: `psql` and
-`pgp_sym_decrypt` are enough. The library cannot prevent it. What protects the vault is where these
+A provider running in your application's process holds what opens the vault. For a database
+vault, that is the connection string to the table and the keys, which are in the configuration of the
+host — its environment, or a store of its own — and never in the database. Any code that runs with
+these settings can read every secret of every compartment, with or without this library. The library cannot prevent it. What protects the vault is where these
 settings live.
 
 A vault exposed over HTTP keeps them on its own host. Your applications then hold only the credential
@@ -199,27 +200,31 @@ reachable from your own services only. In return, the routes are authorized by o
 caller allowed to read reads every secret, whatever its space or module. Authorizing each call by the
 space and the module of the path it asks for is not available yet.
 
-## The PostgreSQL vault
+## The database vault
 
-The adapter declares the vault's database to Primitives, as `SecretsDatabase.Value`: the schema
-`vault`, its script embedded in the package, and the pgcrypto extension it requires. The database is
-**installed** by `DatabaseLifecycle.InstallAsync` of `Stellaegis.Primitives.Data`, from an installer or
-the provisioner of your application, under a role that owns the schema — it creates the schema and
-the extension, applies the script, records it, and grants the application's role what it needs,
-never a DDL right. The application connects under that ordinary role, and **verifies** the vault at
-every startup with the other databases it declares:
+The vault in a database is one table, `vault.secrets`, on PostgreSQL or on SQL Server. The two adapters take the same
+settings under the same names and behave alike; only the registration and the connection string differ. Everything below
+holds for both.
+
+Each adapter declares the vault's database to Primitives, as its `SecretsDatabase.Value`: the schema `vault`, and its
+script embedded in the package. The database is **installed** by `DatabaseLifecycle.InstallAsync` of
+`Stellaegis.Primitives.Data`, from an installer or the provisioner of your application, under a role that owns the
+schema — it creates the schema, applies the script, records it, and grants the application's role what it needs, never a
+DDL right. The application connects under that ordinary role, and **verifies** the vault at every startup with the other
+databases it declares:
 
 ```csharp
-// The installer, under a role that may create the schema and the extension.
+// The installer, under a role that may create the schema.
 await DatabaseLifecycle.InstallAsync([SecretsDatabase.Value], frame, OpenAsAdminAsync, "myapp_app");
 
 // The application, at startup, under its own role.
-builder.Services.AddDatabaseSecretsProvider(builder.Configuration);
+builder.Services.AddDatabaseSecretsProvider(builder.Configuration);    // PostgreSQL
+builder.Services.AddSqlServerSecretsProvider(builder.Configuration);   // or SQL Server
 builder.Services.AddStellaegisDatabaseVerification();
 ```
 
-`AddDatabaseSecretsProvider` registers the declaration beside the provider, and the verification opens
-the vault with the provider's connection string. [`docs/sql/reset-vault.sql`](https://github.com/Stellaegis/Stellaegis.Secrets/blob/main/docs/sql/reset-vault.sql)
+The registration declares the database beside the provider, and the verification opens the vault with the provider's
+connection string. [`docs/sql/reset-vault.sql`](https://github.com/Stellaegis/Stellaegis.Secrets/blob/main/docs/sql/reset-vault.sql)
 deletes every secret, for development only.
 
 ```json
@@ -240,23 +245,59 @@ registration with `services.PostConfigure<DatabaseSecretsOptions>(o => ...)`. Th
 and the HTTP client follow the same pattern.
 
 The options are checked when the host starts. A missing connection string, an active slot other than
-1 or 2, or no passphrase for the active slot stops the start with an `OptionsValidationException`
+1 or 2, or no key for the active slot stops the start with an `OptionsValidationException`
 that names the setting. The Scaleway provider checks `ProjectId` and `ApiToken` the same way. An
 application without a .NET host, such as a desktop application, gets the same exception the first
 time it resolves the provider.
 
-### Key slots
+### How a secret is encrypted
 
-The provider holds two passphrases, in slots 1 and 2 — the `KeySlots` of Primitives, bound from
-`ActiveKeySlot`, `Keys:1` and `Keys:2`. New writes are encrypted with the active slot's passphrase,
-and each row records the slot it was encrypted with. Reads use whichever slot the row names.
+The application encrypts, and the database stores bytes: neither a key nor a secret in clear is ever sent to the server,
+where a log of its queries would keep it. Each value is encrypted with AES-256-GCM under a key derived from the
+configured one, and bound to its path: a value altered, or copied onto the row of another secret, does not open.
 
-To change passphrase, put the new one in the inactive slot and make that slot active. Secrets
-written from then on use the new passphrase, and older secrets still read with the old one.
+**Generate the keys**, 32 random bytes each, and never choose them as you would a password: whoever reads the table can
+try guesses at will, and the derivation does not slow them down. A provider whose active key has fewer than 32
+characters logs a warning.
 
-⚠ The library does not yet re-encrypt existing secrets with the active slot. Until it does, the old
-passphrase must stay configured as long as a row uses it. You can see which rows still do with
-`SELECT path FROM vault.secrets WHERE key_slot = <old slot>`.
+```sh
+openssl rand -base64 32
+```
+
+**Back the keys up apart from the database.** A backup of the table without its keys is worth nothing to a thief, and
+nothing to you either.
+
+### Changing the key
+
+The provider holds two keys, in slots 1 and 2 — the `KeySlots` of Primitives, bound from
+`ActiveKeySlot`, `Keys:1` and `Keys:2`. New writes are encrypted with the active slot's key,
+and each row records the slot it was encrypted with. Reads use whichever slot the row names. To change the key:
+
+1. Put the new key in the inactive slot, **on every host** that opens the vault.
+2. Make that slot active, on every host. Secrets written from then on use the new key, and the others still read.
+3. Encrypt the existing secrets again, with `ISecretsReencryption.ReencryptAsync`, until it answers that none remain.
+4. Remove the former key.
+
+```csharp
+var result = await reencryption.ReencryptAsync(Actor.Job("reencrypt"));
+// result.Reencrypted: what this call did; result.Remaining: at zero, the former key can go.
+```
+
+The first two steps are apart so that no host meets a secret written under a key it does not have yet. The third runs
+beside the reads and the writes of every host: a secret written meanwhile is never overwritten, and an interrupted call
+is completed by the next one. A secret whose key is lost is logged by name and left as it is; it stays in `Remaining`
+until you write it again or delete it.
+
+The registration of the provider registers `ISecretsReencryption`, which only the code in charge of administration
+takes, as it does the purge. Over HTTP, it is the route `POST secrets/reencrypt` of `MapSecretsAdminEndpoints`, and the
+client implements it.
+
+### Secrets encrypted by pgcrypto
+
+Before 5.1.0, the PostgreSQL adapter had the server encrypt, with the extension pgcrypto. A vault written then keeps
+working under the same keys: its secrets are read by pgcrypto until they are written again, the key
+sent to the server for each of them. `ReencryptAsync` brings them all to the present form, with or without a change of
+key. Once it answers that none remain, no key reaches the server and nothing uses the extension any more.
 
 ### Purging a compartment
 
@@ -271,13 +312,13 @@ ends.
 var purged = await purge.PurgeCompartmentAsync(Compartment.Parse("acme"), Actor.Parse("job:purge"));
 ```
 
-`AddDatabaseSecretsProvider` registers `ISecretsPurge` next to the other two interfaces, and
+The registration of a database vault registers `ISecretsPurge` next to the other interfaces, and
 `InMemorySecretsProvider` implements it too. The purge has an interface of its own, apart from
 `IMutableSecretsProvider`. Every module writes its secrets through `IMutableSecretsProvider`, while
 only the code in charge of administration takes `ISecretsPurge`: a module that keeps its own secrets
 cannot erase those of the others.
 
-Over HTTP, the purge is the administration route of the module, mapped apart from the others by
+Over HTTP, the purge is an administration route of the module, mapped apart from the others by
 `MapSecretsAdminEndpoints`, and the client implements `ISecretsPurge` against it. The actor recorded
 is the one the host authenticated, read from its request context: the actor the client passes is
 not sent.
@@ -317,6 +358,7 @@ app.MapGroup("/api/vault").MapSecretsAdminEndpoints().RequireAuthorization("vaul
 | `POST secrets/set` | `secrets.write` | `204`; `501` when the provider is read-only |
 | `POST secrets/delete` | `secrets.delete` | `204`; `501` when the provider is read-only |
 | `DELETE secrets/compartments/{compartment}` | `secrets.purge` | the number of secrets deleted; `501` without `ISecretsPurge` |
+| `POST secrets/reencrypt` | `secrets.reencrypt` | `{ reencrypted, remaining }`; `501` without `ISecretsReencryption` |
 
 A request whose path is missing or malformed answers `400` with the code `SecretPath.Invalid`. The
 routes carry no name, so you can map them more than once in one host.
@@ -326,7 +368,7 @@ limiting, forwarded headers, health checks. The library makes no assumption abou
 authenticate one another.
 
 On the calling side, register the client and attach the authentication your host expects as a
-`DelegatingHandler`. The client implements the three interfaces, reconstructs `SecretNotFoundException`
+`DelegatingHandler`. The client implements the four interfaces, reconstructs `SecretNotFoundException`
 from the error the host answers, and checks the path before sending it, as the host does:
 
 ```csharp
@@ -363,9 +405,11 @@ dotnet test --solution Stellaegis.Secrets.slnx
 
 The PostgreSQL tests need a server. By default they connect to `127.0.0.1` as `postgres`, and create
 a database named `stellaegis_secrets_tests` if it does not exist. Set
-`STELLAEGIS_SECRETS_TEST_POSTGRES` to another connection string to change that. The tests install the
+`STELLAEGIS_SECRETS_TEST_POSTGRES` to another connection string to change that. The SQL Server tests run
+when `STELLAEGIS_TEST_SQLSERVER` names a server, under a login that may create databases: they create
+`stellaegis_secrets_tests` there, and drop it. The tests install the
 vault as an application does, with `DatabaseLifecycle.InstallAsync` under that connection, then run
-under an ordinary role they create, `stellaegis_secrets_app`. When no server answers, these tests are
+under an ordinary role they create, `stellaegis_secrets_app`. When a server does not answer, its tests are
 skipped and the others still run.
 
 ## License

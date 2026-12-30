@@ -46,7 +46,7 @@ public sealed class RegistrationTests
     }
 
     [Fact]
-    public void PostgreSQL_registers_one_provider_that_also_purges()
+    public void PostgreSQL_registers_one_provider_that_also_purges_and_reencrypts()
     {
         var provider = new ServiceCollection()
             .AddLogging()
@@ -56,6 +56,7 @@ public sealed class RegistrationTests
             .BuildServiceProvider();
 
         Assert.Same(provider.GetRequiredService<IMutableSecretsProvider>(), provider.GetRequiredService<ISecretsPurge>());
+        Assert.Same(provider.GetRequiredService<IMutableSecretsProvider>(), provider.GetRequiredService<ISecretsReencryption>());
     }
 
     [Fact]

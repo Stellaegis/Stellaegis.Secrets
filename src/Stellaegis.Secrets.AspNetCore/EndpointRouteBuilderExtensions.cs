@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Stellaegis.Primitives;
 using Stellaegis.Primitives.AspNetCore;
@@ -8,8 +9,8 @@ namespace Stellaegis.Secrets.AspNetCore;
 
 /// <summary>
 /// Maps the routes of the secrets module: <see cref="ISecretsProvider"/> and <see cref="IMutableSecretsProvider"/>
-/// exposed over HTTP, for the client in <c>Stellaegis.Secrets.Client</c>; and, apart, its administration route,
-/// the purge of a compartment.
+/// exposed over HTTP, for the client in <c>Stellaegis.Secrets.Client</c>; and, apart, its administration routes,
+/// the purge of a compartment and the encryption of every secret under the active key.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -27,10 +28,11 @@ namespace Stellaegis.Secrets.AspNetCore;
 ///   <item><c>POST secrets/set</c>    — create or replace a secret, <c>secrets.write</c></item>
 ///   <item><c>POST secrets/delete</c> — remove a secret, <c>secrets.delete</c></item>
 ///   <item><c>DELETE secrets/compartments/{compartment}</c> — purge a compartment, <c>secrets.purge</c>, administration</item>
+///   <item><c>POST secrets/reencrypt</c> — encrypt every secret again under the active key, <c>secrets.reencrypt</c>, administration</item>
 /// </list>
 /// <para>
-/// Write routes answer <c>501 Not Implemented</c> when the registered provider is read-only; the purge answers it
-/// when no <see cref="ISecretsPurge"/> is registered. The routes carry no name, so the vault can be mapped several
+/// Write routes answer <c>501 Not Implemented</c> when the registered provider is read-only; the administration
+/// routes answer it when no <see cref="ISecretsPurge"/> or no <see cref="ISecretsReencryption"/> is registered. The routes carry no name, so the vault can be mapped several
 /// times in one host.
 /// </para>
 /// </remarks>
@@ -115,19 +117,20 @@ public static class EndpointRouteBuilderExtensions
     }
 
     /// <summary>
-    /// Maps the administration route of the secrets module, relative to <paramref name="endpoints"/>: the purge of
-    /// a compartment, <c>DELETE secrets/compartments/{compartment}</c>, which answers the number of secrets deleted.
-    /// The actor recorded is the one the host authenticated, read from the request context. A host that does not
-    /// map it has no purge over HTTP.
+    /// Maps the administration routes of the secrets module, relative to <paramref name="endpoints"/>: the purge of
+    /// a compartment, <c>DELETE secrets/compartments/{compartment}</c>, which answers the number of secrets deleted,
+    /// and the last step of a change of key, <c>POST secrets/reencrypt</c>, which answers how many secrets were
+    /// encrypted again and how many remain. The actor recorded is the one the host authenticated, read from the
+    /// request context. A host that does not map them has neither over HTTP.
     /// </summary>
-    /// <param name="endpoints">The builder to map the route on — the application, or a route group.</param>
-    /// <returns>The group holding the route, for the host's authorization and further conventions.</returns>
+    /// <param name="endpoints">The builder to map the routes on — the application, or a route group.</param>
+    /// <returns>The group holding the routes, for the host's authorization and further conventions.</returns>
     public static RouteGroupBuilder MapSecretsAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = Group(endpoints);
 
         group.MapDelete("/compartments/{compartment}", async (
-                Compartment compartment, IRequestContext context, ISecretsPurge? purge, CancellationToken ct) =>
+                Compartment compartment, IRequestContext context, [FromServices] ISecretsPurge? purge, CancellationToken ct) =>
             {
                 if (purge is null)
                     return Results.Problem("This vault cannot purge a compartment.", statusCode: StatusCodes.Status501NotImplemented);
@@ -135,6 +138,17 @@ public static class EndpointRouteBuilderExtensions
             })
             .WithMetadata(SecretOperations.Purge).LoadsNoResource()
             .Produces<int>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status501NotImplemented);
+
+        group.MapPost("/reencrypt", async (
+                IRequestContext context, [FromServices] ISecretsReencryption? reencryption, CancellationToken ct) =>
+            {
+                if (reencryption is null)
+                    return Results.Problem("This vault does not encrypt its secrets under keys of its own.", statusCode: StatusCodes.Status501NotImplemented);
+                return Results.Ok(await reencryption.ReencryptAsync(context.Actor, ct));
+            })
+            .WithMetadata(SecretOperations.Reencrypt).LoadsNoResource()
+            .Produces<SecretsReencryptionResult>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status501NotImplemented);
 
         return group;

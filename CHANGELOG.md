@@ -5,6 +5,49 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 5.1.0
+
+The secrets of a database vault are encrypted by the application, no longer by PostgreSQL: the vault now exists on SQL
+Server as well, and neither a key nor a secret in clear reaches the server.
+
+### Added
+
+- **`Stellaegis.Secrets.SqlServer`**, the vault in a SQL Server table: `AddSqlServerSecretsProvider`, with the settings
+  of the PostgreSQL adapter under the same names, and its own `SecretsDatabase.Value` to install.
+- **`ISecretsReencryption`**, the last step of a change of key: `ReencryptAsync` encrypts again every secret that is not
+  under the active slot, and answers how many it did and how many remain. At zero, the former key can be removed, which
+  nothing allowed until now. Both database vaults implement it; over HTTP, it is `POST secrets/reencrypt` of
+  `MapSecretsAdminEndpoints`, the operation `secrets.reencrypt`, and the client implements it too.
+- **`EncryptedSecretsProvider`** and **`SecretCipher`** in `Stellaegis.Secrets`: what the two adapters share, for one to
+  another database to be written.
+
+### Changed
+
+- **`Stellaegis.Secrets.PostgreSQL` encrypts in the application**, with AES-256-GCM under a key derived from the
+  configured one, each value bound to its path. The settings and the table do not change. A secret pgcrypto encrypted is
+  still read, under the same key.
+- **pgcrypto is no longer required.** `SecretsDatabase.Value` does not declare it: a new vault is installed without it.
+- **A wrong key raises a `CryptographicException`**, on both engines, where the PostgreSQL adapter raised a
+  `PostgresException`.
+- A key of fewer than 32 characters in the active slot is logged as a warning.
+
+### Fixed
+
+- A host that mapped `MapSecretsAdminEndpoints` over a provider that cannot purge, such as Scaleway's, failed to start.
+  The route answers `501`, as documented.
+
+### Updating from 5.0.3
+
+1. **Update every host that opens the vault's database before any of them writes a secret.** A host still on 5.0.3 does
+   not read what 5.1.0 writes, and there is no way back to 5.0.3 once a secret is written. Hosts that reach the vault
+   over HTTP are not concerned: only the host that holds the vault is.
+2. **Bring the existing secrets to the new form**, when it suits you, by one call to `ReencryptAsync`. The keys do not
+   change. Until then they stay readable, as long as the database has pgcrypto, but the key still goes to the server
+   each time one is read.
+3. **Check that your keys were generated**, not chosen: the README, § *How a secret is encrypted*, says why. A key that
+   can be guessed is replaced as the README, § *Changing the key*, says.
+4. A host that grants the operations of the module one by one grants `secrets.reencrypt` to whoever changes the keys.
+
 ## [5.0.3] — 2026-11-16
 
 On `Stellaegis.Primitives` 6.0.0, whose `Stellaegis.Primitives.Data` no longer references Dapper: an application

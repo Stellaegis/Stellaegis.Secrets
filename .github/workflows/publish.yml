@@ -19,7 +19,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
 
-    # The PostgreSQL tests run against this container; without it they would be skipped.
+    # The database tests run against these containers; without them they would be skipped.
     services:
       postgres:
         image: postgres:17
@@ -32,9 +32,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2025-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Stellaegis-Tests-1
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Stellaegis-Tests-1 -C -Q 'select 1'"
+          --health-interval 10s --health-timeout 5s --health-retries 30
 
     env:
       STELLAEGIS_SECRETS_TEST_POSTGRES: Host=localhost;Username=postgres;Password=postgres;Database=stellaegis_secrets_tests
+      STELLAEGIS_TEST_SQLSERVER: Server=localhost,1433;User Id=sa;Password=Stellaegis-Tests-1;TrustServerCertificate=true
 
     steps:
       - uses: actions/checkout@v7

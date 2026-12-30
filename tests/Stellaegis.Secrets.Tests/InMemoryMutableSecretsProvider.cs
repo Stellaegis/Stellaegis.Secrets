@@ -3,11 +3,13 @@ using Stellaegis.Primitives;
 namespace Stellaegis.Secrets.Tests;
 
 /// <summary>A writable in-memory store, for exercising the routes and the client: the two ends of the wire.</summary>
-internal sealed class InMemoryMutableSecretsProvider : IMutableSecretsProvider, ISecretsPurge
+internal sealed class InMemoryMutableSecretsProvider : IMutableSecretsProvider, ISecretsPurge, ISecretsReencryption
 {
     private readonly Dictionary<SecretPath, string> _secrets = [];
 
     public Actor? LastPurgedBy { get; private set; }
+
+    public Actor? LastReencryptedBy { get; private set; }
 
     public Task<string> GetSecretAsync(SecretPath path, CancellationToken cancellationToken = default) =>
         _secrets.TryGetValue(path, out var value)
@@ -29,6 +31,12 @@ internal sealed class InMemoryMutableSecretsProvider : IMutableSecretsProvider, 
     {
         _secrets.Remove(path);
         return Task.CompletedTask;
+    }
+
+    public Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, CancellationToken cancellationToken = default)
+    {
+        LastReencryptedBy = actor;
+        return Task.FromResult(new SecretsReencryptionResult(_secrets.Count, 3));
     }
 
     public Task<int> PurgeCompartmentAsync(Compartment compartment, Actor actor, CancellationToken cancellationToken = default)

@@ -19,7 +19,7 @@ public sealed class ModuleTests
 
         Assert.Equal(ModuleCompartments.Optional, SecretsModule.Declaration.Compartments);
         Assert.True(SecretsModule.Declaration.AcceptsSharedSpace);
-        Assert.Equal(["secrets.read", "secrets.write", "secrets.delete", "secrets.purge"], SecretsModule.Declaration.Operations.Select(o => o.Identity));
+        Assert.Equal(["secrets.read", "secrets.write", "secrets.delete", "secrets.purge", "secrets.reencrypt"], SecretsModule.Declaration.Operations.Select(o => o.Identity));
     }
 
     [Fact]
@@ -33,12 +33,15 @@ public sealed class ModuleTests
     }
 
     [Fact]
-    public void The_vault_database_is_declared_with_its_script_and_its_extension()
+    public void The_vault_database_is_declared_with_its_script_on_both_engines()
     {
         Assert.Equal("vault", SecretsDatabase.Value.Schema);
         Assert.Equal(["0001_initial.sql"], SecretsDatabase.Value.Scripts.Select(s => s.FileName));
-        Assert.Equal(["pgcrypto"], SecretsDatabase.Value.Extensions);
+        Assert.Empty(SecretsDatabase.Value.Extensions);
         Assert.Contains("create table vault.secrets", SecretsDatabase.Value.Scripts[0].Sql);
-        Assert.DoesNotContain("create extension", SecretsDatabase.Value.Scripts[0].Sql);
+
+        Assert.Equal("vault", SqlServer.SecretsDatabase.Value.Schema);
+        Assert.Equal(["0001_initial.sql"], SqlServer.SecretsDatabase.Value.Scripts.Select(s => s.FileName));
+        Assert.Contains("create table vault.secrets", SqlServer.SecretsDatabase.Value.Scripts[0].Sql);
     }
 }

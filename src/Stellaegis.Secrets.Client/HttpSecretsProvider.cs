@@ -4,8 +4,8 @@ using Stellaegis.Primitives;
 namespace Stellaegis.Secrets.Client;
 
 /// <summary>
-/// HTTP adapter for the vault API — implements <see cref="IMutableSecretsProvider"/> and <see cref="ISecretsPurge"/>
-/// by calling a host that maps the secrets module. Used when the vault is not hosted in-process.
+/// HTTP adapter for the vault API — implements <see cref="IMutableSecretsProvider"/>, <see cref="ISecretsPurge"/> and
+/// <see cref="ISecretsReencryption"/> by calling a host that maps the secrets module. Used when the vault is not hosted in-process.
 /// </summary>
 /// <remarks>
 /// Paths travel in their text form; the provider behind the host translates them into its own native names. The
@@ -13,7 +13,7 @@ namespace Stellaegis.Secrets.Client;
 /// <see cref="SecretNotFoundException"/> here as in process. Any other failure is an <see cref="HttpRequestException"/>
 /// carrying the status and the code, when the host sent one.
 /// </remarks>
-internal sealed class HttpSecretsProvider(HttpClient http) : IMutableSecretsProvider, ISecretsPurge
+internal sealed class HttpSecretsProvider(HttpClient http) : IMutableSecretsProvider, ISecretsPurge, ISecretsReencryption
 {
     /// <inheritdoc />
     public async Task<string> GetSecretAsync(SecretPath path, CancellationToken cancellationToken = default)
@@ -74,6 +74,21 @@ internal sealed class HttpSecretsProvider(HttpClient http) : IMutableSecretsProv
         using var response = await http.DeleteAsync($"secrets/compartments/{compartment.Value}", cancellationToken);
         await ThrowOnErrorAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<int>(cancellationToken: cancellationToken);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The host records the actor it authenticated, as for the purge. A large vault may take longer than the timeout of
+    /// the client: what was done stays done, and calling again does the rest.
+    /// </remarks>
+    public async Task<SecretsReencryptionResult> ReencryptAsync(Actor actor, CancellationToken cancellationToken = default)
+    {
+        Guard.NotNull(actor);
+
+        using var response = await http.PostAsync("secrets/reencrypt", content: null, cancellationToken);
+        await ThrowOnErrorAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<SecretsReencryptionResult>(cancellationToken: cancellationToken)
+               ?? throw new HttpRequestException("The vault answered nothing to the encryption of its secrets.");
     }
 
     // The managed exception of the module comes back as it is raised in process; the rest is a transport failure.

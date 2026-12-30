@@ -15,13 +15,13 @@ public sealed class SecretsModule : IStellaegisModule
     public static string Name => "secrets";
 
     /// <summary>
-    /// What the module declares to the application: optionally compartmented, serving the shared space, its four
+    /// What the module declares to the application: optionally compartmented, serving the shared space, its five
     /// operations, and compatible with an isolation by owner — no secret belongs to an actor, so the isolation
     /// holds by nature.
     /// </summary>
     public static ModuleDeclaration Declaration { get; } = ModuleDeclaration.OptionallyCompartmented<SecretsModule>()
         .AcceptingSharedSpace()
-        .WithOperations(SecretOperations.Read, SecretOperations.Write, SecretOperations.Delete, SecretOperations.Purge)
+        .WithOperations(SecretOperations.Read, SecretOperations.Write, SecretOperations.Delete, SecretOperations.Purge, SecretOperations.Reencrypt)
         .WithCapability(ModuleCapability.OwnerIsolation);
 }
 
@@ -39,6 +39,9 @@ public static class SecretOperations
 
     /// <summary>Purging every secret of a compartment, <c>secrets.purge</c> — an administration route.</summary>
     public static readonly Operation Purge = new("secrets", "purge", OperationKind.Delete);
+
+    /// <summary>Encrypting every secret again under the active key, <c>secrets.reencrypt</c> — an administration route.</summary>
+    public static readonly Operation Reencrypt = new("secrets", "reencrypt", OperationKind.Write);
 }
 
 /// <summary>Registers the secrets module itself, whatever provider holds the secrets.</summary>

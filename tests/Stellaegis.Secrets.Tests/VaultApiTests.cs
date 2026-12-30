@@ -37,6 +37,7 @@ public sealed class VaultApiTests
         builder.Services.AddStellaegisSecrets();
         builder.Services.AddSingleton<ISecretsProvider>(store);
         builder.Services.AddSingleton<ISecretsPurge>(store);
+        builder.Services.AddSingleton<ISecretsReencryption>(store);
         builder.Services.AddAuthentication(HeaderAuthentication.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, HeaderAuthentication>(HeaderAuthentication.SchemeName, null);
         builder.Services.AddAuthorization(o => o.AddPolicy("vault", p => p.RequireAuthenticatedUser()));
@@ -59,10 +60,10 @@ public sealed class VaultApiTests
             });
         var provider = services.BuildServiceProvider();
 
-        return (app, new HttpSecretsProviderHandle(provider.GetRequiredService<IMutableSecretsProvider>(), provider.GetRequiredService<ISecretsPurge>()), store);
+        return (app, new HttpSecretsProviderHandle(provider.GetRequiredService<IMutableSecretsProvider>(), provider.GetRequiredService<ISecretsPurge>(), provider.GetRequiredService<ISecretsReencryption>()), store);
     }
 
-    internal sealed record HttpSecretsProviderHandle(IMutableSecretsProvider Secrets, ISecretsPurge Purge);
+    internal sealed record HttpSecretsProviderHandle(IMutableSecretsProvider Secrets, ISecretsPurge Purge, ISecretsReencryption Reencryption);
 
     [Fact]
     public async Task Open_routes_carry_writes_and_reads_through_and_a_missing_secret_comes_back_as_its_exception()
@@ -98,6 +99,39 @@ public sealed class VaultApiTests
 
         Assert.Equal(Actor.Parse("jane"), store.LastPurgedBy);
         Assert.Equal(0, await client.Purge.PurgeCompartmentAsync(acme, Actor.Job("purge"), Ct));
+    }
+
+    [Fact]
+    public async Task The_administration_route_reencrypts_under_the_actor_the_host_authenticated()
+    {
+        var (app, client, store) = await StartAsync(
+            a => a.MapGroup("/api/vault").MapSecretsAdminEndpoints().RequireAuthorization("vault"), authenticated: true);
+        await using var _ = app;
+        await store.SetSecretAsync(SecretPath.For<BillingModule>(Space.Shared, "a"), "v", Ct);
+
+        Assert.Equal(new SecretsReencryptionResult(1, 3), await client.Reencryption.ReencryptAsync(Actor.Job("reencrypt"), Ct));
+
+        Assert.Equal(Actor.Parse("jane"), store.LastReencryptedBy);
+    }
+
+    [Fact]
+    public async Task Administration_routes_answer_not_implemented_when_the_vault_has_no_administration()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddStellaegisFrame(ApplicationFrame.SingleCompartment("acme"));
+        builder.Services.AddStellaegisRequestContext();
+        builder.Services.AddStellaegisSecrets();
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.MapGroup("/api/vault").MapSecretsAdminEndpoints().AllowAnonymous();
+        await app.StartAsync(Ct);
+
+        var purge = await app.GetTestClient().DeleteAsync("/api/vault/secrets/compartments/acme", Ct);
+        var reencrypt = await app.GetTestClient().PostAsync("/api/vault/secrets/reencrypt", null, Ct);
+
+        Assert.Equal(HttpStatusCode.NotImplemented, purge.StatusCode);
+        Assert.Equal(HttpStatusCode.NotImplemented, reencrypt.StatusCode);
     }
 
     [Fact]

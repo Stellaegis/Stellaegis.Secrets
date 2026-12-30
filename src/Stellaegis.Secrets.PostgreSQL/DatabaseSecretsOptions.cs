@@ -4,18 +4,18 @@ using Stellaegis.Primitives.Hosting;
 namespace Stellaegis.Secrets.PostgreSQL;
 
 /// <summary>
-/// Options for <see cref="DatabaseSecretsProvider"/> — a PostgreSQL-backed vault using pgcrypto encryption.
+/// Options for <see cref="DatabaseSecretsProvider"/> — the vault in a PostgreSQL table.
 /// </summary>
 /// <remarks>
-/// The passphrases rotate by slots, the shape of <see cref="KeySlots"/>: two slots, 1 and 2, one active for new
+/// The keys rotate by slots, the shape of <see cref="KeySlots"/>: two slots, 1 and 2, one active for new
 /// writes, each row recording the slot that encrypted it.
 /// <code>
 /// Stellaegis:Secrets:ConnectionString = Host=...;Database=...
 /// Stellaegis:Secrets:ActiveKeySlot = 1
-/// Stellaegis:Secrets:Keys:1        = passphrase-for-slot-1
-/// Stellaegis:Secrets:Keys:2        = passphrase-for-slot-2  (empty until first rotation)
+/// Stellaegis:Secrets:Keys:1        = key-of-slot-1
+/// Stellaegis:Secrets:Keys:2        = key-of-slot-2  (empty until first rotation)
 /// </code>
-/// Validated when the host starts: a missing connection string or an active slot without a passphrase stops the
+/// Validated when the host starts: a missing connection string or an active slot without a key stops the
 /// start, naming the setting.
 /// </remarks>
 public sealed class DatabaseSecretsOptions : IValidatableOptions
@@ -27,9 +27,8 @@ public sealed class DatabaseSecretsOptions : IValidatableOptions
     public string ConnectionString { get; set; } = string.Empty;
 
     /// <summary>
-    /// Named passphrases indexed by slot number (1 or 2).
-    /// Maps to <c>Stellaegis:Secrets:Keys:1</c> and <c>Stellaegis:Secrets:Keys:2</c>.
-    /// Should be sourced from an environment variable, never hardcoded.
+    /// The keys by slot number, 1 or 2: 32 random bytes in base64, for instance. Read from the environment or a secret
+    /// store, never from a committed file.
     /// </summary>
     public Dictionary<int, string> Keys { get; set; } = [];
 
@@ -39,17 +38,8 @@ public sealed class DatabaseSecretsOptions : IValidatableOptions
     /// </summary>
     public int ActiveKeySlot { get; set; } = 1;
 
-    /// <summary>The passphrases as slots, the shape every rotating secret of the family shares.</summary>
+    /// <summary>The keys as slots, the shape every rotating secret of the family shares.</summary>
     internal KeySlots Slots => new() { Keys = Keys, ActiveKeySlot = ActiveKeySlot };
-
-    /// <summary>
-    /// The passphrase of <paramref name="slot"/>: the active slot always has one; the other may be empty as long as
-    /// no row uses it — the SQL <c>CASE</c> never decrypts with an unused slot's value.
-    /// </summary>
-    internal string GetPassphrase(int slot) => Slots.KeyOf(slot);
-
-    /// <summary>Passphrase for the currently active slot — used for all new writes.</summary>
-    internal string ActivePassphrase => Slots.ActiveKey;
 
     /// <inheritdoc/>
     public string? FindError()
