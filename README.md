@@ -419,6 +419,11 @@ vault as an application does, with `DatabaseLifecycle.InstallAsync` under that c
 under an ordinary role they create, `stellaegis_secrets_app`. When a server does not answer, its tests are
 skipped and the others still run.
 
+## Security
+
+Report a vulnerability in private, as [the security policy](https://github.com/Stellaegis/Stellaegis.Secrets/security/policy) says,
+and not in a public issue.
+
 ## License
 
 MIT — see [LICENSE](https://github.com/Stellaegis/Stellaegis.Secrets/blob/main/LICENSE). The packages depend on third-party components listed in
